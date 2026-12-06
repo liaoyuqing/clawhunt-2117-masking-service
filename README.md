@@ -313,14 +313,14 @@ gw_masking/
   store.py               # 加密映射读写、TTL、锁、还原后删除
   audit.py               # 管理员身份桩、审计记录（文件 + Redis 列表）
   service.py             # mask / restore / 开关 / 参数与占位符校验
-  gateway.py             # ModelGateway、FakeProviderTransport、出站二次防线
+  gateway.py             # ModelGateway、FakeProviderTransport / HttpProviderTransport、出站二次防线
   logging_redaction.py   # 日志过滤器与幂等 handler 安装
   keygen.py              # 生成 32 字节密钥（--bare / --bare-hex）
   errors.py              # 异常层级与稳定错误码
   api/
     app.py               # FastAPI 工厂与端点
     schemas.py           # Pydantic 请求/响应模型
-tests/                   # 58 个用例，全部连真实 Redis
+tests/                   # 60 个用例，全部连真实 Redis
   conftest.py            # 固定测试密钥、Redis db15、各类 fixture
   test_detectors.py      # 识别边界、校验位、非法串
   test_mask_reuse.py     # 复用、按类型编号、非法串不误伤
@@ -328,6 +328,7 @@ tests/                   # 58 个用例，全部连真实 Redis
   test_no_double_mask.py # 占位符不被二次替换
   test_store_crypto.py   # 密文、AAD、篡改、TTL、还原后删除
   test_gateway.py        # 厂商 payload 不含原值、出站阻断
+  test_integration_provider.py  # HTTP 桩：真实 body 零原值、占位符数与回填计数一致
   test_toggle_audit.py   # 开关权限、审计、fail-closed、环境默认
   test_logging.py        # caplog 全流程零泄漏、过滤器兜底
   test_api.py            # HTTP 契约与错误码
