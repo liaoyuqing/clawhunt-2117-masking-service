@@ -16,6 +16,22 @@
 
 ## 2. 环境与依赖
 
+| 依赖 | 要求 | 本机实测 | 用途 |
+| --- | --- | --- | --- |
+| Python | 3.11+ | 3.11.9 | 运行时与测试 |
+| Redis | 3.0+（仅旧命令集） | 3.0.504 | 存 AES-GCM 映射密文、开关与审计列表 |
+| PostgreSQL | 不需要 | — | 本服务无 SQL 模型、无业务持久化，因此没有 createdb / alembic 步骤 |
+| 厂商凭据 | 不需要 | — | 出站走本地桩或注入的 httpx 客户端 |
+
+Redis 启动参考命令：
+
+```bash
+redis-server --port 6379 --daemonize yes        # Linux/WSL
+redis-server.exe redis.windows.conf             # Windows 服务安装版
+```
+
+连通性自检 `redis-cli -p 6379 ping` 应返回 `PONG`。仓库不含 alembic 迁移、不读取 `DATABASE_URL`；若网关侧要把审计落到 PostgreSQL，属于对方系统的职责，不在本交付的依赖里。
+
 - Python 3.11（实测 3.11.9）。
 - Redis 3.0+（实测 Redis 3.0.504，无密码）。刻意只用 GET / SET / SETEX / SET NX PX / EVAL / LPUSH / LTRIM 等旧命令，`redis-py` 固定 4.6.0，避免新版客户端首发 `HELLO` 导致 `unknown command`。
 - 依赖清单见 `requirements.txt`；开发与测试依赖见 `requirements-dev.txt`。
@@ -37,6 +53,10 @@ $env:GW_MASK_KEY = "base64:" + (& .\.venv\Scripts\python.exe -m gw_masking.keyge
 $env:GW_REDIS_URL = "redis://127.0.0.1:6379/14"
 ```
 
+密钥生成也可用 openssl：`openssl rand -hex 32`，配合 `hex:` 前缀，例如 `GW_MASK_KEY=hex:<64位hex>`；不要把真实密钥写进仓库或文档。
+
+仓库为 public，可匿名下载：`curl -L -o repo.zip https://codeload.github.com/liaoyuqing/clawhunt-2117-masking-service/zip/refs/heads/main`；`raw.githubusercontent.com/liaoyuqing/clawhunt-2117-masking-service/main/README.md` 匿名访问返回 200。
+
 运行全部测试（需要本机 Redis 可用；测试默认使用 db 15，并在每个用例前后 `FLUSHDB`）：
 
 ```powershell
@@ -46,8 +66,8 @@ python -m pytest
 实测输出（2026-12-06，本机）：
 
 ```text
-..........................................................               [100%]
-58 passed in 2.95s
+............................................................             [100%]
+60 passed in 2.85s
 ```
 
 干净目录复跑（把仓库文件复制到新目录，另建 venv，从零安装依赖，不复用任何缓存）：
@@ -59,8 +79,8 @@ python -m venv .venv
 ```
 
 ```text
-..........................................................               [100%]
-58 passed in 3.41s
+............................................................             [100%]
+60 passed in 3.41s
 ```
 
 `pip install` 退出码 0，安装的是 `requirements-dev.txt` 中钉住的版本（2026-12-06，Python 3.11.9，Redis 3.0.504）。
@@ -93,7 +113,7 @@ curl -s -X POST http://127.0.0.1:8123/api/gw/mask \
 实测响应：
 
 ```json
-{"request_id":"demo-0001","mask_enabled":true,"masked_entity_count":4,"masked_occurrence_count":4,"ttl_seconds":600,"messages":[{"role":"system","content":"你是客服助手，语气简洁。\n\n文中 [[类型_序号]] 为占位符，请原样保留，不要改写或推测"},{"role":"user","content":"我叫王测试，手机 [[PHONE_1]]，备用 [[PHONE_2]]，邮箱 [[EMAIL_1]]，身份证 [[IDNO_1]]。"}]}
+{"request_id":"demo-0001","mask_enabled":true,"masked_entity_count":4,"distinct_entity_count":4,"ttl_seconds":600,"messages":[{"role":"system","content":"你是客服助手，语气简洁。\n\n文中 [[类型_序号]] 为占位符，请原样保留，不要改写或推测"},{"role":"user","content":"我叫王测试，手机 [[PHONE_1]]，备用 [[PHONE_2]]，邮箱 [[EMAIL_1]]，身份证 [[IDNO_1]]。"}]}
 ```
 
 Windows 下建议把请求体写入 UTF-8 文件再发送，避免命令行引号与编码问题：
@@ -129,6 +149,7 @@ HTTP 404
 
 ```text
 x_gw.masked_entity_count: 4
+x_gw.distinct_entity_count: 4
 ```
 
 ### 4.4 开关（角色桩）
@@ -159,7 +180,7 @@ curl -s -X POST http://127.0.0.1:8123/api/gw/config/mask -H "content-type: appli
 关闭期间脱敏接口原样放行，计数为 0，也不写映射：
 
 ```json
-{"request_id":"demo-0002","mask_enabled":false,"masked_entity_count":0,"masked_occurrence_count":0,"ttl_seconds":0,"messages":[{"role":"user","content":"手机 13800001111"}]}
+{"request_id":"demo-0002","mask_enabled":false,"masked_entity_count":0,"distinct_entity_count":0,"ttl_seconds":0,"messages":[{"role":"user","content":"手机 13800001111"}]}
 ```
 
 恢复开启后重新生效：
@@ -169,7 +190,7 @@ curl -s -X POST http://127.0.0.1:8123/api/gw/config/mask -H "content-type: appli
 ```
 
 ```json
-{"request_id":"demo-0003","mask_enabled":true,"masked_entity_count":1,"masked_occurrence_count":1,"ttl_seconds":600,"messages":[{"role":"system","content":"文中 [[类型_序号]] 为占位符，请原样保留，不要改写或推测"},{"role":"user","content":"手机 [[PHONE_1]]"}]}
+{"request_id":"demo-0003","mask_enabled":true,"masked_entity_count":1,"distinct_entity_count":1,"ttl_seconds":600,"messages":[{"role":"system","content":"文中 [[类型_序号]] 为占位符，请原样保留，不要改写或推测"},{"role":"user","content":"手机 [[PHONE_1]]"}]}
 ```
 
 ### 4.5 审计记录
@@ -218,12 +239,12 @@ len 283
 | 字段 | 含义 |
 | --- | --- |
 | `messages` | 脱敏后的消息数组；system 消息末尾追加固定说明 |
-| `masked_entity_count` | 去重后的实体数（同一手机号出现三次仍记 1） |
-| `masked_occurrence_count` | 占位符替换的总次数 |
+| `masked_entity_count` | 命中次数（每替换一处记 1，同一手机号出现三次记 3），回填到 `x_gw.masked_entity_count` |
+| `distinct_entity_count` | 不同占位符个数（同一手机号出现三次仍记 1），回填到 `x_gw.distinct_entity_count` |
 | `mask_enabled` | 本次是否启用脱敏 |
 | `ttl_seconds` | 映射 TTL；0 表示本次没有写映射（无实体或开关关闭） |
 
-响应头同时带 `x_gw.masked_entity_count`。
+响应头同时带 `x_gw.masked_entity_count` 与 `x_gw.distinct_entity_count`。示例：3 次手机号 + 2 次邮箱共 5 次命中、只分配 2 个占位符，则 `masked_entity_count=5`、`distinct_entity_count=2`，测试见 `tests/test_mask_reuse.py::test_hit_count_and_distinct_count_are_separate`。
 
 ### 5.2 POST /api/gw/unmask
 
@@ -237,7 +258,7 @@ len 283
 
 ### 5.3 POST /api/gw/mask-and-send
 
-请求同 `/api/gw/mask`。响应包含 `messages`、`provider_payload`、`provider_response`，其中 `provider_payload` 是实际交给厂商适配器的完整对象；出站前会再扫一遍，仍检出敏感值则返回 502 且不发送。
+请求同 `/api/gw/mask`。响应包含 `messages`、`provider_payload`、`provider_response` 与两个计数（`masked_entity_count` 命中次数、`distinct_entity_count` 不同占位符数），其中 `provider_payload` 是实际交给厂商适配器的完整对象；出站前会再扫一遍，仍检出敏感值则返回 502 且不发送。
 
 ### 5.4 配置与健康检查
 
@@ -326,10 +347,11 @@ requirements.txt requirements-dev.txt pyproject.toml .env.example LICENSE
 
 ### 8.2 厂商适配器（桩）
 
-- 接口：`send(payload: dict) -> dict`，实现位于 `gw_masking/gateway.py::FakeProviderTransport`。
-- payload 契约：`{"model": "fake-provider", "messages": [{"role": "user", "content": "手机 [[PHONE_1]]"}], "metadata": {"request_id": "demo-0001", "masked_entity_count": 1}}`。
+- 接口：`send(payload: dict) -> dict`，实现位于 `gw_masking/gateway.py::FakeProviderTransport`（内存桩）与 `HttpProviderTransport`（真实 HTTP，注入 `httpx.Client`，测试里用 `httpx.MockTransport`）。
+- payload 契约：`{"model": "fake-provider", "messages": [{"role": "user", "content": "手机 [[PHONE_1]]"}], "metadata": {"request_id": "demo-0001", "masked_entity_count": 1, "distinct_entity_count": 1}}`。
 - 响应契约：OpenAI 风格，至少包含 `choices[0].message.role` 与 `choices[0].message.content`；`ModelGateway.complete` 只透传、不解析内容。
 - 真实厂商 SDK 由模型路由工单提供；替换时保持 `send` 签名，并保留 `assert_outbound_safe` 的调用位置。
+- 集成验证：`tests/test_integration_provider.py::test_http_vendor_never_receives_raw_values` 用 MockTransport 捕获真实线上 body，断言原值零命中、占位符数与 `x_gw.masked_entity_count` 一致。
 
 ### 8.3 身份与角色（桩）
 
@@ -392,35 +414,34 @@ requirements.txt requirements-dev.txt pyproject.toml .env.example LICENSE
 - `ModelGateway.complete` 先脱敏，再对将发送的 messages 逐条重扫；只要还检出任一实体就抛 `OUTBOUND_LEAK_DETECTED`，不调用 transport。
 - 这条防线覆盖"开关被误关"和"未来新增检测器漏配"两类事故；它不替代脱敏本身。
 
-## 10. 日志策略（零泄漏）
+## 10. 日志策略（零泄漏，三层）
 
-- 只记录白名单字段：事件名、request_id、消息条数、实体数、出现次数、TTL、开关状态、actor_id、reason。不记录消息正文、不记录占位符映射、不记录密文、不记录密钥。
-- 兜底过滤器 `gw_masking/logging_redaction.py::RedactionFilter`：所有 `gw_masking.*` logger 的 msg 参数先过 `Detector.redact`，命中替换为 `[REDACTED:PHONE]` / `[REDACTED:IDNO]` / `[REDACTED:EMAIL]`，再输出。
-- 审计文件只含 actor、时间、原因、开关前后状态，不含被脱敏文本。
-- 异常信息也只含计数与 request_id，例如 `MAPPING_AUTH_FAILED` 的文案不包含任何明文。
-- 验证方式：`tests/test_logging.py` 把日志级别开到 DEBUG，跑完"脱敏 → 加密存取 → 还原 → GCM 篡改 → 开关切换"全流程，断言日志里没有手机号、身份证号、邮箱、`v1:` 密文前缀与映射 JSON；另外两个用例分别验证过滤器兜底与审计文件不含消息体。
-- 生产建议：日志采集侧再配置一次同样的 PII 规则；不要启用会打印请求体的 DEBUG 中间件。
+1. **代码层（主防线）**：`gw_masking` 的业务代码从不把消息正文或占位符映射写进日志。所有 `LOGGER.*` 只拼白名单字段——request_id、消息条数、命中次数、不同占位符数、TTL、开关状态、actor_id、事件名；`service.py`、`store.py`、`audit.py`、`gateway.py` 的日志语句都没有 content 参数，正常路径不依赖任何过滤器也不会出现原值。
+2. **测试层（证明）**：`tests/test_logging.py::test_whole_flow_logs_contain_no_values` 把 `gw_masking` 日志开到 DEBUG，跑完 脱敏 → 加密写入 Redis → 还原 → GCM 篡改失败 → 开关切换 全流程，断言日志中没有手机号/身份证/邮箱、没有 `v1:` 密文前缀、没有 `"entries"` 映射 JSON、没有 `[[PHONE_1]]`；`test_audit_file_contains_no_message_text` 断言审计文件不含消息体。
+3. **过滤器层（纵深防御，不是唯一防线）**：`gw_masking/logging_redaction.py::RedactionFilter` 对 `gw_masking.*` logger 的 msg 参数再跑一次 `Detector.redact`，命中替换为 `[REDACTED:PHONE]` 等。它**不能覆盖**第三方库 logger、root handler 自行格式化的内容，以及异常栈里由框架拼接的文本；这些场景要靠第 1 层（不打印正文）和采集侧规则兜底。`tests/test_logging.py::test_filter_scrubs_accidental_logging` 只证明过滤器自身有效。
+
+补充：脱敏完成后才把 messages 交给上游/厂商；映射表在 Redis 里只有 AES-GCM 密文（AAD=request_id，600 秒 TTL，还原成功即 DEL）；密钥只在进程环境变量 `GW_MASK_KEY`，不写日志、不进 Redis、不进审计。生产建议采集侧再配同样的 PII 规则，不要启用会打印请求体的 DEBUG 中间件。
 
 ## 11. 验收对照表
 
 | # | 需求 | 实现位置 | 测试 | 实测结果 |
 | --- | --- | --- | --- | --- |
-| 1 | 所有 role 的文本识别替换；同值复用；按类型独立编号 | `gw_masking/service.py::MaskingService.mask`、`gw_masking/placeholders.py` | `tests/test_mask_reuse.py`、`tests/test_cross_role.py` | 5+4 用例通过；`masked_entity_count=5`、`masked_occurrence_count=6` 的断言通过 |
+| 1 | 所有 role 的文本识别替换；同值复用；按类型独立编号；命中数与去重数分开 | `gw_masking/service.py::MaskingService.mask`、`gw_masking/placeholders.py` | `tests/test_mask_reuse.py`（6）、`tests/test_cross_role.py`（4） | 通过；`test_hit_count_and_distinct_count_are_separate` 断言 3 次手机号 + 2 次邮箱 → `masked_entity_count=5`、`distinct_entity_count=2` |
 | 2 | 占位符识别边界：11 位手机号、18 位身份证含校验、邮箱；不二次替换；非法串不误伤 | `gw_masking/detectors.py`、`gw_masking/service.py` | `tests/test_detectors.py`（8）、`tests/test_no_double_mask.py`（2）、`tests/test_acceptance.py::test_ac2_illegal_lookalikes_are_left_alone` | 通过；10 位数字、校验位不符的 18 位串、`user@@example.com` 均保持原样 |
 | 3 | AES-GCM 加密映射、TTL 600、还原后 DEL、认证失败抛明确异常 | `gw_masking/crypto.py`、`gw_masking/store.py` | `tests/test_store_crypto.py`（10） | 通过；篡改密文抛 `MAPPING_AUTH_FAILED`，首次还原成功后键消失，第二次 404 |
-| 4 | system 消息追加固定说明；返回计数；网关回填 header | `gw_masking/service.py::_with_notice` / `MaskResult.headers`、`gw_masking/api/app.py` | `tests/test_cross_role.py`、`tests/test_api.py` | 通过；curl 实测响应头 `x_gw.masked_entity_count: 4` |
-| 5 | 只把脱敏后的 messages 发往厂商；fake provider 捕获并断言不含原值 | `gw_masking/gateway.py` | `tests/test_gateway.py`（3）、`tests/test_acceptance.py::test_ac5_provider_only_sees_placeholders` | 通过；`transport.calls` 序列化后检索不到原值 |
+| 4 | system 消息追加固定说明；返回计数；网关回填 header | `gw_masking/service.py::_with_notice` / `MaskResult.headers`、`gw_masking/api/app.py` | `tests/test_cross_role.py`、`tests/test_api.py` | 通过；curl 实测响应头 `x_gw.masked_entity_count: 4` 与 `x_gw.distinct_entity_count: 4` |
+| 5 | 只把脱敏后的 messages 发往厂商；捕获并断言不含原值 | `gw_masking/gateway.py`（`FakeProviderTransport` / `HttpProviderTransport`） | `tests/test_gateway.py`（3）、`tests/test_integration_provider.py`（1）、`test_ac5_provider_only_sees_placeholders` | 通过；`test_http_vendor_never_receives_raw_values` 走 httpx MockTransport 的真实 HTTP 路径，桩收到的 JSON 里原值零命中，占位符数量与 `x_gw.masked_entity_count` 一致 |
 | 6 | `mask_enabled` 默认开启；关闭需管理员；写审计；关闭时 count=0 | `gw_masking/service.py::MaskSwitch` / `set_mask_enabled`、`gw_masking/audit.py` | `tests/test_toggle_audit.py`（8）、`tests/test_api.py` | 通过；403/200、审计含 actor/time/reason，关闭期间 count=0 且文本原样 |
-| 7 | 日志零泄漏（脱敏、加密存取、还原、异常路径） | `gw_masking/logging_redaction.py` | `tests/test_logging.py`（3） | 通过；caplog 全文无原值、无 `v1:` 密文、无映射 JSON |
-| 8 | 测试覆盖：多号码多邮箱混合、同值重复、跨 role、不二次替换、TTL 过期、GCM 篡改、还原后删除、开关+审计、非法串、并发 | `tests/` | 全量 58 用例 | 全部通过 |
+| 7 | 日志零泄漏（脱敏、加密存取、还原、异常路径） | `gw_masking/service.py` 等只打计数；`gw_masking/logging_redaction.py` 防线兜底 | `tests/test_logging.py`（3） | 通过；caplog 全文无原值、无 `v1:` 密文、无映射 JSON；过滤器仅作纵深防御 |
+| 8 | 测试覆盖：多号码多邮箱混合、同值重复、跨 role、不二次替换、TTL 过期、GCM 篡改、还原后删除、开关+审计、非法串、并发、HTTP 集成 | `tests/` | 全量 60 用例 | 全部通过 |
 | 9 | 至少两个端点，README 可用 curl 复现 | `gw_masking/api/app.py` | `tests/test_api.py`（6）、README 第 4 节 | curl 实测 200 / 404 / 403 与文档一致 |
 
 ## 12. 测试与复跑
 
 - 前置：本机 Redis 可连（默认 db 15），不需要 PostgreSQL，不需要外网。
 - 命令：`python -m pytest`。
-- 实测：`58 passed in 2.95s`（2026-12-06，Python 3.11.9，Redis 3.0.504）。
-- 分布：acceptance 6、api 6、concurrency 3、cross_role 4、detectors 8、gateway 3、logging 3、mask_reuse 5、no_double_mask 2、store_crypto 10、toggle_audit 8。
+- 实测：`60 passed in 2.85s`（2026-12-06，Python 3.11.9，Redis 3.0.504）；干净目录 `pip install -r requirements-dev.txt` 退出码 0 后 `60 passed in 3.41s`。
+- 分布：acceptance 6、api 6、concurrency 3、cross_role 4、detectors 8、gateway 3、integration_provider 1、logging 3、mask_reuse 6、no_double_mask 2、store_crypto 10、toggle_audit 8。
 - 并发用例：8 线程对同一 request_id 并发 mask，断言输出完全一致且只留一份映射；8 线程并发 restore，断言恰好 1 个成功、其余 404，键最终不存在。
 - 测试不 mock Redis：映射加密、TTL、锁、删除都是真实 Redis 行为。
 

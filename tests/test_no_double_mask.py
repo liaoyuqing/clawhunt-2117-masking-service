@@ -17,7 +17,7 @@ def test_placeholders_survive_a_second_pass(service: MaskingService) -> None:
     assert second.messages[-1]["content"].count("[[PHONE_1]]") == 1
     assert "[[" in second.messages[-1]["content"]
     assert second.masked_entity_count == 0
-    assert second.masked_occurrence_count == 0
+    assert second.distinct_entity_count == 0
 
 
 def test_placeholder_and_raw_value_in_one_text(service: MaskingService) -> None:

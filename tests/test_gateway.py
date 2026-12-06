@@ -29,7 +29,7 @@ def test_provider_payload_contains_no_raw_values(service: MaskingService) -> Non
     assert "[[EMAIL_1]]" in payload_text
     assert PLACEHOLDER_NOTICE in payload_text
     assert result.masked_entity_count == 3
-    assert result.masked_occurrence_count == 3
+    assert result.distinct_entity_count == 3
     assert len(transport.calls) == 1
     sent_text = json.dumps(transport.calls[0], ensure_ascii=False)
     for value in (PHONE_A, IDNO_A, EMAIL_A):

@@ -21,7 +21,8 @@ def test_all_roles_are_masked(service: MaskingService) -> None:
     assert "[[EMAIL_1]]" in result.messages[1]["content"]
     assert "[[IDNO_1]]" in result.messages[2]["content"]
     assert "[[PHONE_1]]" in result.messages[3]["content"]
-    assert result.masked_entity_count == 3
+    assert result.masked_entity_count == 4
+    assert result.distinct_entity_count == 3
 
 
 def test_notice_appended_to_each_system_message(service: MaskingService) -> None:

@@ -83,20 +83,28 @@ class MaskResult:
     request_id: str
     messages: list[dict[str, str]]
     masked_entity_count: int
-    masked_occurrence_count: int
+    distinct_entity_count: int
     mask_enabled: bool
     ttl_seconds: int
 
     def headers(self) -> dict[str, str]:
-        """Headers the gateway backfills onto the provider call."""
-        return {"x_gw.masked_entity_count": str(self.masked_entity_count)}
+        """Headers the gateway backfills onto the provider call.
+
+        ``x_gw.masked_entity_count`` is the hit count (one hit per masked
+        occurrence), matching the order contract; ``x_gw.distinct_entity_count``
+        is the number of distinct placeholders allocated for this request.
+        """
+        return {
+            "x_gw.masked_entity_count": str(self.masked_entity_count),
+            "x_gw.distinct_entity_count": str(self.distinct_entity_count),
+        }
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "request_id": self.request_id,
             "mask_enabled": self.mask_enabled,
             "masked_entity_count": self.masked_entity_count,
-            "masked_occurrence_count": self.masked_occurrence_count,
+            "distinct_entity_count": self.distinct_entity_count,
             "ttl_seconds": self.ttl_seconds,
             "messages": [dict(message) for message in self.messages],
         }
@@ -193,7 +201,7 @@ class MaskingService:
                 request_id=request_id,
                 messages=[dict(message) for message in normalised],
                 masked_entity_count=0,
-                masked_occurrence_count=0,
+                distinct_entity_count=0,
                 mask_enabled=False,
                 ttl_seconds=0,
             )
@@ -242,8 +250,8 @@ class MaskingService:
         return MaskResult(
             request_id=request_id,
             messages=rendered,
-            masked_entity_count=len(entries),
-            masked_occurrence_count=occurrences,
+            masked_entity_count=occurrences,
+            distinct_entity_count=len(entries),
             mask_enabled=True,
             ttl_seconds=stored_ttl,
         )

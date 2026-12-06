@@ -142,11 +142,12 @@ def create_app(service: MaskingService | None = None, settings: Settings | None 
             [message.model_dump() for message in payload.messages],
             payload.request_id,
         )
-        response.headers["x_gw.masked_entity_count"] = str(result.masked_entity_count)
+        for name, value in result.headers().items():
+            response.headers[name] = value
         return RelayResponse(
             request_id=result.request_id,
             masked_entity_count=result.masked_entity_count,
-            masked_occurrence_count=result.masked_occurrence_count,
+            distinct_entity_count=result.distinct_entity_count,
             messages=result.masked_messages,
             provider_payload=result.provider_payload,
             provider_response=result.provider_response,

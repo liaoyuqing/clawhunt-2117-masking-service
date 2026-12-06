@@ -26,8 +26,8 @@ def test_ac1_placeholders_reuse_and_number_per_kind(service: MaskingService) -> 
     assert "[[EMAIL_2]]" in joined
     assert "[[IDNO_1]]" in joined
     assert joined.count("[[PHONE_1]]") == 2
-    assert result.masked_entity_count == 5
-    assert result.masked_occurrence_count == 6
+    assert result.masked_entity_count == 6
+    assert result.distinct_entity_count == 5
     assert result.messages[0]["content"].endswith(PLACEHOLDER_NOTICE)
 
 
@@ -85,6 +85,7 @@ def test_ac5_provider_only_sees_placeholders(service: MaskingService) -> None:
     assert EMAIL_A not in sent
     assert "[[PHONE_1]]" in sent
     assert result.masked_entity_count == 2
+    assert result.distinct_entity_count == 2
 
 
 def test_ac6_switch_off_is_admin_only_audited_and_honest(

@@ -18,8 +18,8 @@ def test_same_phone_three_times_single_placeholder(service: MaskingService) -> N
     assert content.count("[[PHONE_1]]") == 3
     assert "[[PHONE_2]]" not in content
     assert PHONE_A not in content
-    assert result.masked_entity_count == 1
-    assert result.masked_occurrence_count == 3
+    assert result.masked_entity_count == 3
+    assert result.distinct_entity_count == 1
 
 
 def test_numbering_is_per_type_and_follows_first_appearance(service: MaskingService) -> None:
@@ -32,8 +32,8 @@ def test_numbering_is_per_type_and_follows_first_appearance(service: MaskingServ
     first, second = body[0], body[1]
     assert first == "甲 [[PHONE_1]] / [[EMAIL_1]]"
     assert second == "乙 [[PHONE_2]] / [[EMAIL_2]] / 甲 [[PHONE_1]]"
-    assert result.masked_entity_count == 4
-    assert result.masked_occurrence_count == 5
+    assert result.masked_entity_count == 5
+    assert result.distinct_entity_count == 4
 
 
 def test_repeated_same_value_in_different_roles_reuses_token(service: MaskingService) -> None:
@@ -46,8 +46,8 @@ def test_repeated_same_value_in_different_roles_reuses_token(service: MaskingSer
     contents = [message["content"] for message in result.messages]
     assert all("[[PHONE_1]]" in content for content in contents)
     assert all(PHONE_A not in content for content in contents)
-    assert result.masked_entity_count == 1
-    assert result.masked_occurrence_count == 3
+    assert result.masked_entity_count == 3
+    assert result.distinct_entity_count == 1
 
 
 def test_mixed_types_in_one_text(service: MaskingService) -> None:
@@ -57,7 +57,7 @@ def test_mixed_types_in_one_text(service: MaskingService) -> None:
         "手机 [[PHONE_1]]，邮箱 [[EMAIL_1]]，证件 [[IDNO_1]]"
     )
     assert result.masked_entity_count == 3
-    assert result.masked_occurrence_count == 3
+    assert result.distinct_entity_count == 3
 
 
 def test_invalid_lookalikes_are_not_masked(service: MaskingService, redis_client) -> None:
@@ -65,6 +65,21 @@ def test_invalid_lookalikes_are_not_masked(service: MaskingService, redis_client
     result = service.mask([{"role": "user", "content": text}], "req-lookalike-1")
     assert result.messages[-1]["content"] == text
     assert result.masked_entity_count == 0
-    assert result.masked_occurrence_count == 0
+    assert result.distinct_entity_count == 0
     assert result.ttl_seconds == 0
     assert redis_client.exists("gw:mask:req-lookalike-1") == 0
+
+def test_hit_count_and_distinct_count_are_separate(service: MaskingService) -> None:
+    """Order contract: x_gw.masked_entity_count is the hit count, not the token count."""
+    messages = [
+        {"role": "user", "content": f"三次 {PHONE_A} / {PHONE_A} / {PHONE_A}，邮箱 {EMAIL_A} 与 {EMAIL_A}"},
+    ]
+    result = service.mask(messages, "req-counts-1")
+    assert result.masked_entity_count == 5
+    assert result.distinct_entity_count == 2
+    headers = result.headers()
+    assert headers["x_gw.masked_entity_count"] == "5"
+    assert headers["x_gw.distinct_entity_count"] == "2"
+    assert result.messages[-1]["content"].count("[[PHONE_1]]") == 3
+    assert "[[PHONE_2]]" not in result.messages[-1]["content"]
+    assert "[[EMAIL_2]]" not in result.messages[-1]["content"]

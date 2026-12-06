@@ -35,7 +35,7 @@ def test_mask_endpoint_returns_count_and_header(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["masked_entity_count"] == 3
-    assert body["masked_occurrence_count"] == 3
+    assert body["distinct_entity_count"] == 3
     assert body["ttl_seconds"] == 600
     assert body["messages"][0]["content"].endswith(PLACEHOLDER_NOTICE)
     assert "[[PHONE_1]]" in body["messages"][1]["content"]

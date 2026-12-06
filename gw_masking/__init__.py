@@ -18,7 +18,7 @@ from .errors import (
     PermissionDeniedError,
     PlaceholderMismatchError,
 )
-from .gateway import FakeProviderTransport, GatewayResult, ModelGateway
+from .gateway import FakeProviderTransport, GatewayResult, HttpProviderTransport, ModelGateway
 from .service import MaskResult, MaskSwitch, MaskingService, RestoreResult, build_service
 
 __version__ = "1.0.0"
@@ -32,6 +32,7 @@ __all__ = [
     "Entity",
     "FakeProviderTransport",
     "GatewayResult",
+    "HttpProviderTransport",
     "InvalidRequestError",
     "KeyFormatError",
     "MaskResult",

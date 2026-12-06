@@ -21,7 +21,7 @@ class MaskResponse(BaseModel):
     request_id: str
     mask_enabled: bool
     masked_entity_count: int
-    masked_occurrence_count: int
+    distinct_entity_count: int
     ttl_seconds: int
     messages: list[ChatMessage]
 
@@ -64,7 +64,7 @@ class RelayRequest(BaseModel):
 class RelayResponse(BaseModel):
     request_id: str
     masked_entity_count: int
-    masked_occurrence_count: int
+    distinct_entity_count: int
     messages: list[ChatMessage]
     provider_payload: dict
     provider_response: dict

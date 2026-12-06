@@ -51,7 +51,7 @@ def test_disabled_switch_leaves_text_untouched_and_counts_zero(
     result = service.mask([{"role": "user", "content": text}], "req-off-1")
     assert result.mask_enabled is False
     assert result.masked_entity_count == 0
-    assert result.masked_occurrence_count == 0
+    assert result.distinct_entity_count == 0
     assert result.messages == [{"role": "user", "content": text}]
     assert result.ttl_seconds == 0
     assert redis_client.exists("gw:mask:req-off-1") == 0
