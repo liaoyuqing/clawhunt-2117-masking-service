@@ -34,7 +34,7 @@ redis-server.exe redis.windows.conf             # Windows 服务安装版
 
 - Python 3.11（实测 3.11.9）。
 - Redis 3.0+（实测 Redis 3.0.504，无密码）。刻意只用 GET / SET / SETEX / SET NX PX / EVAL / LPUSH / LTRIM 等旧命令，`redis-py` 固定 4.6.0，避免新版客户端首发 `HELLO` 导致 `unknown command`。
-- 依赖清单见 `requirements.txt`；开发与测试依赖见 `requirements-dev.txt`。
+- 依赖清单见 `requirements.txt`；开发与测试依赖见 `requirements-dev.txt`（含 `fakeredis[lua]==2.26.2`，供离线测试模式使用）。
 - 不需要 Docker、不需要外网 npm、不向任何境外服务发送数据。
 
 ## 3. 快速开始
@@ -57,33 +57,48 @@ $env:GW_REDIS_URL = "redis://127.0.0.1:6379/14"
 
 仓库为 public，可匿名下载：`curl -L -o repo.zip https://codeload.github.com/liaoyuqing/clawhunt-2117-masking-service/zip/refs/heads/main`；`raw.githubusercontent.com/liaoyuqing/clawhunt-2117-masking-service/main/README.md` 匿名访问返回 200。
 
-运行全部测试（需要本机 Redis 可用；测试默认使用 db 15，并在每个用例前后 `FLUSHDB`）：
+运行全部测试。两种模式：**离线模式**（fakeredis，不需要任何外部 Redis）与**真 Redis 模式**（集成验证，默认 db 15，用例前后 `FLUSHDB`）。
+
+离线（CI 无服务也能全绿）：
+
+```powershell
+$env:GW_FAKE_REDIS = "1"
+python -m pytest
+```
+
+```text
+................................................................             [100%]
+64 passed in 2.67s
+```
+
+真 Redis：
 
 ```powershell
 python -m pytest
 ```
 
-实测输出（2026-12-06，本机）：
-
 ```text
-............................................................             [100%]
-60 passed in 2.85s
+................................................................             [100%]
+64 passed in 2.54s
 ```
+
+两条命令都实跑通过；离线模式用 `fakeredis[lua]` 提供 EVAL 支持，锁与 TTL 语义与真 Redis 一致。
 
 干净目录复跑（把仓库文件复制到新目录，另建 venv，从零安装依赖，不复用任何缓存）：
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+$env:GW_FAKE_REDIS = "1"
 .\.venv\Scripts\python.exe -m pytest
 ```
 
 ```text
-............................................................             [100%]
-60 passed in 3.41s
+................................................................             [100%]
+64 passed in 3.52s
 ```
 
-`pip install` 退出码 0，安装的是 `requirements-dev.txt` 中钉住的版本（2026-12-06，Python 3.11.9，Redis 3.0.504）。
+`pip install` 退出码 0，安装的是 `requirements-dev.txt` 中钉住的版本（2026-12-06，Python 3.11.9）；干净目录无需 Redis 即可离线跑完。
 
 ## 4. 演示服务与 curl 复现
 
@@ -320,7 +335,7 @@ gw_masking/
   api/
     app.py               # FastAPI 工厂与端点
     schemas.py           # Pydantic 请求/响应模型
-tests/                   # 60 个用例，全部连真实 Redis
+tests/                   # 64 个用例，离线 fakeredis 或真 Redis 均可
   conftest.py            # 固定测试密钥、Redis db15、各类 fixture
   test_detectors.py      # 识别边界、校验位、非法串
   test_mask_reuse.py     # 复用、按类型编号、非法串不误伤
@@ -328,6 +343,7 @@ tests/                   # 60 个用例，全部连真实 Redis
   test_no_double_mask.py # 占位符不被二次替换
   test_store_crypto.py   # 密文、AAD、篡改、TTL、还原后删除
   test_gateway.py        # 厂商 payload 不含原值、出站阻断
+  test_exception_paths.py # 还原失败/篡改/未知占位符：异常与 traceback 零原文
   test_integration_provider.py  # HTTP 桩：真实 body 零原值、占位符数与回填计数一致
   test_toggle_audit.py   # 开关权限、审计、fail-closed、环境默认
   test_logging.py        # caplog 全流程零泄漏、过滤器兜底
@@ -418,8 +434,10 @@ requirements.txt requirements-dev.txt pyproject.toml .env.example LICENSE
 ## 10. 日志策略（零泄漏，三层）
 
 1. **代码层（主防线）**：`gw_masking` 的业务代码从不把消息正文或占位符映射写进日志。所有 `LOGGER.*` 只拼白名单字段——request_id、消息条数、命中次数、不同占位符数、TTL、开关状态、actor_id、事件名；`service.py`、`store.py`、`audit.py`、`gateway.py` 的日志语句都没有 content 参数，正常路径不依赖任何过滤器也不会出现原值。
-2. **测试层（证明）**：`tests/test_logging.py::test_whole_flow_logs_contain_no_values` 把 `gw_masking` 日志开到 DEBUG，跑完 脱敏 → 加密写入 Redis → 还原 → GCM 篡改失败 → 开关切换 全流程，断言日志中没有手机号/身份证/邮箱、没有 `v1:` 密文前缀、没有 `"entries"` 映射 JSON、没有 `[[PHONE_1]]`；`test_audit_file_contains_no_message_text` 断言审计文件不含消息体。
-3. **过滤器层（纵深防御，不是唯一防线）**：`gw_masking/logging_redaction.py::RedactionFilter` 对 `gw_masking.*` logger 的 msg 参数再跑一次 `Detector.redact`，命中替换为 `[REDACTED:PHONE]` 等。它**不能覆盖**第三方库 logger、root handler 自行格式化的内容，以及异常栈里由框架拼接的文本；这些场景要靠第 1 层（不打印正文）和采集侧规则兜底。`tests/test_logging.py::test_filter_scrubs_accidental_logging` 只证明过滤器自身有效。
+2. **测试层（证明，AC4）**：`tests/test_logging.py::test_logs_never_contain_raw_values` 是主断言——把 `gw_masking` 日志开到 DEBUG，跑完 脱敏 → 加密写入 Redis → 还原 → GCM 篡改失败 → 开关切换 全流程，断言日志中没有手机号/身份证/邮箱原始字符串、没有 `v1:` 密文前缀、没有 `"entries"` 映射 JSON；`test_logs_never_contain_placeholder_tokens` 作为加强项断言 `[[PHONE_1]]` 等占位符形态也不出现；`test_exception_paths.py` 的三个失败路径用例进一步断言异常 str/repr/args 与 traceback 均无原文；`test_audit_file_contains_no_message_text` 断言审计文件不含消息体。
+3. **过滤器层（纵深防御，不是唯一防线）**：`gw_masking/logging_redaction.py::RedactionFilter` 对 `gw_masking.*` logger 的 msg 参数同时替换原值与 `[[KIND_n]]` 占位符形态，统一变成 `[REDACTED:KIND]`。它**不能覆盖**第三方库 logger、root handler 自行格式化的内容，以及异常栈里由框架拼接的文本；这些场景要靠第 1 层（不打印正文）和采集侧规则兜底。`tests/test_logging.py::test_filter_scrubs_accidental_logging` 只证明过滤器自身有效。
+
+失败路径同样零原文：`PlaceholderMismatchError` / `MappingAuthError` / `MappingNotFound` 只带稳定错误码与固定描述，不拼接请求文本、原值或占位符；`tests/test_exception_paths.py` 的三个用例捕获 `str(exc)`、`repr(exc)`、`exc.args`、`traceback.format_exc()` 与 caplog，断言均无原值。
 
 补充：脱敏完成后才把 messages 交给上游/厂商；映射表在 Redis 里只有 AES-GCM 密文（AAD=request_id，600 秒 TTL，还原成功即 DEL）；密钥只在进程环境变量 `GW_MASK_KEY`，不写日志、不进 Redis、不进审计。生产建议采集侧再配同样的 PII 规则，不要启用会打印请求体的 DEBUG 中间件。
 
@@ -433,16 +451,17 @@ requirements.txt requirements-dev.txt pyproject.toml .env.example LICENSE
 | 4 | system 消息追加固定说明；返回计数；网关回填 header | `gw_masking/service.py::_with_notice` / `MaskResult.headers`、`gw_masking/api/app.py` | `tests/test_cross_role.py`、`tests/test_api.py` | 通过；curl 实测响应头 `x_gw.masked_entity_count: 4` 与 `x_gw.distinct_entity_count: 4` |
 | 5 | 只把脱敏后的 messages 发往厂商；捕获并断言不含原值 | `gw_masking/gateway.py`（`FakeProviderTransport` / `HttpProviderTransport`） | `tests/test_gateway.py`（3）、`tests/test_integration_provider.py`（1）、`test_ac5_provider_only_sees_placeholders` | 通过；`test_http_vendor_never_receives_raw_values` 走 httpx MockTransport 的真实 HTTP 路径，桩收到的 JSON 里原值零命中，占位符数量与 `x_gw.masked_entity_count` 一致 |
 | 6 | `mask_enabled` 默认开启；关闭需管理员；写审计；关闭时 count=0 | `gw_masking/service.py::MaskSwitch` / `set_mask_enabled`、`gw_masking/audit.py` | `tests/test_toggle_audit.py`（8）、`tests/test_api.py` | 通过；403/200、审计含 actor/time/reason，关闭期间 count=0 且文本原样 |
-| 7 | 日志零泄漏（脱敏、加密存取、还原、异常路径） | `gw_masking/service.py` 等只打计数；`gw_masking/logging_redaction.py` 防线兜底 | `tests/test_logging.py`（3） | 通过；caplog 全文无原值、无 `v1:` 密文、无映射 JSON；过滤器仅作纵深防御 |
-| 8 | 测试覆盖：多号码多邮箱混合、同值重复、跨 role、不二次替换、TTL 过期、GCM 篡改、还原后删除、开关+审计、非法串、并发、HTTP 集成 | `tests/` | 全量 60 用例 | 全部通过 |
+| 7 | AC4：日志不含原值（主断言）+ 不含占位符（加强）+ 不含密文（加强）；失败路径同样零原文 | `gw_masking/service.py` 等只打计数；`gw_masking/logging_redaction.py` 同时替换原值与占位符 | `tests/test_logging.py`（4）、`tests/test_exception_paths.py`（3） | 通过；`test_logs_never_contain_raw_values` 零原值，加强断言零占位符/零 `v1:`/零 entries；异常 str/repr/args/traceback 均零原值 |
+| 8 | 测试覆盖：多号码多邮箱混合、同值重复、跨 role、不二次替换、TTL 过期、GCM 篡改、还原后删除、开关+审计、非法串、并发、HTTP 集成、失败路径零原文 | `tests/` | 全量 64 用例 | 全部通过 |
 | 9 | 至少两个端点，README 可用 curl 复现 | `gw_masking/api/app.py` | `tests/test_api.py`（6）、README 第 4 节 | curl 实测 200 / 404 / 403 与文档一致 |
+| 10 | 离线可跑：整套测试不依赖外部 Redis | `tests/conftest.py` 的 `GW_FAKE_REDIS=1` 分支、`requirements-dev.txt` 的 `fakeredis[lua]` | `GW_FAKE_REDIS=1 python -m pytest` | 64 passed in 2.67s；真 Redis 模式 64 passed in 2.54s |
 
 ## 12. 测试与复跑
 
-- 前置：本机 Redis 可连（默认 db 15），不需要 PostgreSQL，不需要外网。
-- 命令：`python -m pytest`。
-- 实测：`60 passed in 2.85s`（2026-12-06，Python 3.11.9，Redis 3.0.504）；干净目录 `pip install -r requirements-dev.txt` 退出码 0 后 `60 passed in 3.41s`。
-- 分布：acceptance 6、api 6、concurrency 3、cross_role 4、detectors 8、gateway 3、integration_provider 1、logging 3、mask_reuse 6、no_double_mask 2、store_crypto 10、toggle_audit 8。
+- 前置：离线模式不需要 Redis；真 Redis 模式需要 Redis 3.0+（默认 db 15）。两种模式都不需要 PostgreSQL、不需要外网。
+- 命令：离线 `GW_FAKE_REDIS=1 python -m pytest`；真 Redis `python -m pytest`。
+- 实测：离线 `64 passed in 2.67s`；真 Redis `64 passed in 2.54s`（2026-12-06，Python 3.11.9，Redis 3.0.504）；干净目录 `pip install -r requirements-dev.txt` 退出码 0 后离线 `64 passed in 3.52s`。
+- 分布：acceptance 6、api 6、concurrency 3、cross_role 4、detectors 8、exception_paths 3、gateway 3、integration_provider 1、logging 4、mask_reuse 6、no_double_mask 2、store_crypto 10、toggle_audit 8。
 - 并发用例：8 线程对同一 request_id 并发 mask，断言输出完全一致且只留一份映射；8 线程并发 restore，断言恰好 1 个成功、其余 404，键最终不存在。
 - 测试不 mock Redis：映射加密、TTL、锁、删除都是真实 Redis 行为。
 

@@ -1,17 +1,18 @@
-"""Logging helpers that keep raw values out of every application log record.
+"""Logging helpers that keep raw values and placeholder tokens out of logs.
 
 Two layers:
 1. application code logs counts, request ids and outcomes only;
-2. every ``gw_masking`` logger carries a filter that rewrites any PII that
-   slipped into a formatted message into ``[REDACTED:<type>]`` before the
-   record reaches any handler (console, pytest caplog, aggregator).
+2. every ``gw_masking`` logger carries a filter that rewrites both raw PII and
+   ``[[KIND_n]]`` placeholders that slipped into a formatted message into
+   ``[REDACTED:<type>]`` before the record reaches any handler (console,
+   pytest caplog, aggregator).
 """
 from __future__ import annotations
 
 import logging
 from typing import Set
 
-from .detectors import Detector
+from .detectors import PLACEHOLDER_TOKEN_RE, Detector
 
 PACKAGE_LOGGER = "gw_masking"
 _MANAGED: Set[str] = set()
@@ -19,7 +20,7 @@ _DETECTOR = Detector()
 
 
 class RedactionFilter(logging.Filter):
-    """Scrub PII from ``record.msg`` before formatting."""
+    """Scrub raw PII and placeholder tokens from ``record.msg``."""
 
     def __init__(self, detector: Detector | None = None) -> None:
         super().__init__(name="gw_masking_redaction")
@@ -31,6 +32,9 @@ class RedactionFilter(logging.Filter):
         except Exception:  # never let logging break the request path
             return True
         cleaned = self._detector.redact(message)
+        cleaned = PLACEHOLDER_TOKEN_RE.sub(
+            lambda match: f"[REDACTED:{match.group(1)}]", cleaned
+        )
         if cleaned != message:
             record.msg = cleaned
             record.args = ()

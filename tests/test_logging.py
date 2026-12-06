@@ -1,4 +1,4 @@
-"""Log hygiene: no raw value, no mapping plaintext, even on the failure paths."""
+"""Log hygiene: no raw value, no placeholder token, no mapping plaintext, even on failure paths."""
 from __future__ import annotations
 
 import base64
@@ -15,9 +15,10 @@ from conftest import EMAIL_A, IDNO_A, PHONE_A
 VALUES = (PHONE_A, IDNO_A, EMAIL_A)
 
 
-def test_whole_flow_logs_contain_no_values(
+def test_logs_never_contain_raw_values(
     service: MaskingService, admin, caplog, redis_client
 ) -> None:
+    """AC4 primary assertion: application logs never contain raw PII strings."""
     caplog.set_level(logging.DEBUG, logger="gw_masking")
     messages = [
         {"role": "system", "content": "客服助手"},
@@ -48,17 +49,31 @@ def test_whole_flow_logs_contain_no_values(
     assert "mapping authentication failed" in captured
     assert "mask switch changed" in captured
     for value in VALUES:
-        assert value not in captured
+        assert value not in captured, f"raw value leaked into logs: {value}"
     assert "v1:" not in captured
     assert '"entries"' not in captured
-    assert "[[PHONE_1]]" not in captured
+
+
+def test_logs_never_contain_placeholder_tokens(service: MaskingService, caplog) -> None:
+    """Strengthening: even the masked placeholder form is absent from logs."""
+    caplog.set_level(logging.DEBUG, logger="gw_masking")
+    result = service.mask(
+        [{"role": "user", "content": f"手机 {PHONE_A}，邮箱 {EMAIL_A}"}],
+        "log-ph-1",
+    )
+    service.restore(result.messages[-1]["content"], "log-ph-1")
+    captured = caplog.text
+    for token in ("[[PHONE_1]]", "[[EMAIL_1]]", "[[IDNO_1]]"):
+        assert token not in captured, f"placeholder token leaked into logs: {token}"
+
 
 def test_filter_scrubs_accidental_logging(caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="gw_masking.manual")
     logger = get_logger("gw_masking.manual")
-    logger.warning("manual raw value %s and %s", PHONE_A, EMAIL_A)
+    logger.warning("manual raw value %s and %s token [[PHONE_1]]", PHONE_A, EMAIL_A)
     assert PHONE_A not in caplog.text
     assert EMAIL_A not in caplog.text
+    assert "[[PHONE_1]]" not in caplog.text
     assert "[REDACTED:PHONE]" in caplog.text
     assert "[REDACTED:EMAIL]" in caplog.text
 
