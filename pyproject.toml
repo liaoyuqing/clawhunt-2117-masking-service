@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gw-masking"
+version = "1.0.0"
+description = "Call-time PII masking for the member-space model gateway (placeholders + AES-GCM mapping)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "cryptography>=43.0.3,<44",
+  "redis>=4.6.0,<5",
+]
+
+[project.optional-dependencies]
+demo = ["fastapi==0.115.6", "uvicorn==0.32.1", "pydantic==2.10.3"]
+test = ["pytest==8.3.4", "httpx==0.28.1"]
+
+[tool.setuptools.packages.find]
+include = ["gw_masking*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
